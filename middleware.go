@@ -19,6 +19,9 @@ type CostExtractor func(r *http.Request) float64
 
 // DefaultRateLimitResponse is the default handler that returns a plain text 'Too Many Requests' message.
 func DefaultRateLimitResponse(w http.ResponseWriter, r *http.Request) {
+	if isNilResponseWriter(w) {
+		return
+	}
 	http.Error(w, "Too Many Requests", http.StatusTooManyRequests)
 }
 
@@ -42,7 +45,7 @@ func isNilLimiter(l Limiter) bool {
 	}
 	v := reflect.ValueOf(l)
 	switch v.Kind() {
-	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Ptr, reflect.Slice:
+	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Ptr, reflect.Slice, reflect.UnsafePointer:
 		return v.IsNil()
 	}
 	return false
@@ -56,7 +59,7 @@ func isNilResponseWriter(w http.ResponseWriter) bool {
 	}
 	v := reflect.ValueOf(w)
 	switch v.Kind() {
-	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Ptr, reflect.Slice:
+	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Ptr, reflect.Slice, reflect.UnsafePointer:
 		return v.IsNil()
 	}
 	return false
@@ -136,11 +139,15 @@ func RateLimitMiddlewareWithCondition(l Limiter, skip SkipCondition, handler Rat
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if isNilLimiter(l) {
-				next.ServeHTTP(w, r)
+				if !isNilResponseWriter(w) {
+					next.ServeHTTP(w, r)
+				}
 				return
 			}
 			if skip != nil && skip(r) {
-				next.ServeHTTP(w, r)
+				if !isNilResponseWriter(w) {
+					next.ServeHTTP(w, r)
+				}
 				return
 			}
 
@@ -149,19 +156,27 @@ func RateLimitMiddlewareWithCondition(l Limiter, skip SkipCondition, handler Rat
 
 			allowed := l.Allow()
 			remaining := clampedAvailable(l)
-			w.Header().Set("X-RateLimit-Remaining", strconv.FormatFloat(remaining, 'f', 0, 64))
+			if !isNilResponseWriter(w) {
+				w.Header().Set("X-RateLimit-Remaining", strconv.FormatFloat(remaining, 'f', 0, 64))
+			}
 
 			if !allowed {
 				_, wait := l.AllowWithDuration(1.0)
 				if wait > 0 {
 					if seconds := wait.Seconds(); math.IsFinite(seconds) && seconds >= 0 {
-						w.Header().Set("Retry-After", fmt.Sprintf("%.3f", seconds))
+						if !isNilResponseWriter(w) {
+							w.Header().Set("Retry-After", fmt.Sprintf("%.3f", seconds))
+						}
 					}
 				}
-				handler(w, r)
+				if !isNilResponseWriter(w) {
+					handler(w, r)
+				}
 				return
 			}
-			next.ServeHTTP(w, r)
+			if !isNilResponseWriter(w) {
+				next.ServeHTTP(w, r)
+			}
 		})
 	}
 }
@@ -174,7 +189,9 @@ func RateLimitMiddlewareWithCost(l Limiter, cost CostExtractor, handler RateLimi
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if isNilLimiter(l) {
-				next.ServeHTTP(w, r)
+				if !isNilResponseWriter(w) {
+					next.ServeHTTP(w, r)
+				}
 				return
 			}
 
@@ -191,21 +208,29 @@ func RateLimitMiddlewareWithCost(l Limiter, cost CostExtractor, handler RateLimi
 				allowed = l.AllowN(costVal)
 			}
 			remaining := clampedAvailable(l)
-			w.Header().Set("X-RateLimit-Remaining", strconv.FormatFloat(remaining, 'f', 0, 64))
+			if !isNilResponseWriter(w) {
+				w.Header().Set("X-RateLimit-Remaining", strconv.FormatFloat(remaining, 'f', 0, 64))
+			}
 
 			if !allowed {
 				if costVal > 0 {
 					_, wait := l.AllowWithDuration(costVal)
 					if wait > 0 {
 						if seconds := wait.Seconds(); math.IsFinite(seconds) && seconds >= 0 {
-							w.Header().Set("Retry-After", fmt.Sprintf("%.3f", seconds))
+							if !isNilResponseWriter(w) {
+								w.Header().Set("Retry-After", fmt.Sprintf("%.3f", seconds))
+							}
 						}
 					}
 				}
-				handler(w, r)
+				if !isNilResponseWriter(w) {
+					handler(w, r)
+				}
 				return
 			}
-			next.ServeHTTP(w, r)
+			if !isNilResponseWriter(w) {
+				next.ServeHTTP(w, r)
+			}
 		})
 	}
 }
@@ -228,7 +253,9 @@ func KeyedRateLimitMiddlewareWithCost(kl *KeyedLimiter, keyExtractor func(*http.
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if kl == nil {
-				next.ServeHTTP(w, r)
+				if !isNilResponseWriter(w) {
+					next.ServeHTTP(w, r)
+				}
 				return
 			}
 
@@ -259,7 +286,9 @@ func KeyedRateLimitMiddlewareWithCost(kl *KeyedLimiter, keyExtractor func(*http.
 			if !isNilLimiter(lim) {
 				reportRateLimitLimit(w, lim)
 				remaining := clampedAvailable(lim)
-				w.Header().Set("X-RateLimit-Remaining", strconv.FormatFloat(remaining, 'f', 0, 64))
+				if !isNilResponseWriter(w) {
+					w.Header().Set("X-RateLimit-Remaining", strconv.FormatFloat(remaining, 'f', 0, 64))
+				}
 			}
 
 			if !allowed {
@@ -267,14 +296,20 @@ func KeyedRateLimitMiddlewareWithCost(kl *KeyedLimiter, keyExtractor func(*http.
 					_, wait := lim.AllowWithDuration(costVal)
 					if wait > 0 {
 						if seconds := wait.Seconds(); math.IsFinite(seconds) && seconds >= 0 {
-							w.Header().Set("Retry-After", fmt.Sprintf("%.3f", seconds))
+							if !isNilResponseWriter(w) {
+								w.Header().Set("Retry-After", fmt.Sprintf("%.3f", seconds))
+							}
 						}
 					}
 				}
-				handler(w, r)
+				if !isNilResponseWriter(w) {
+					handler(w, r)
+				}
 				return
 			}
-			next.ServeHTTP(w, r)
+			if !isNilResponseWriter(w) {
+				next.ServeHTTP(w, r)
+			}
 		})
 	}
 }
