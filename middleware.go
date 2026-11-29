@@ -44,8 +44,14 @@ func isNilLimiter(l Limiter) bool {
 		return true
 	}
 	v := reflect.ValueOf(l)
+	for v.Kind() == reflect.Interface {
+		if v.IsNil() {
+			return true
+		}
+		v = v.Elem()
+	}
 	switch v.Kind() {
-	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Ptr, reflect.Slice, reflect.UnsafePointer:
+	case reflect.Chan, reflect.Func, reflect.Map, reflect.Ptr, reflect.Slice, reflect.UnsafePointer:
 		return v.IsNil()
 	}
 	return false
@@ -58,8 +64,14 @@ func isNilResponseWriter(w http.ResponseWriter) bool {
 		return true
 	}
 	v := reflect.ValueOf(w)
+	for v.Kind() == reflect.Interface {
+		if v.IsNil() {
+			return true
+		}
+		v = v.Elem()
+	}
 	switch v.Kind() {
-	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Ptr, reflect.Slice, reflect.UnsafePointer:
+	case reflect.Chan, reflect.Func, reflect.Map, reflect.Ptr, reflect.Slice, reflect.UnsafePointer:
 		return v.IsNil()
 	}
 	return false
@@ -80,7 +92,14 @@ func clampedAvailable(l Limiter) float64 {
 }
 
 // asFloat64 converts a reflected value into a float64 when its kind is numeric.
+// Interface and pointer values are unwrapped so boxed numeric values are supported.
 func asFloat64(v reflect.Value) (float64, bool) {
+	for v.Kind() == reflect.Interface || v.Kind() == reflect.Ptr {
+		if v.IsNil() {
+			return 0, false
+		}
+		v = v.Elem()
+	}
 	switch v.Kind() {
 	case reflect.Float32, reflect.Float64:
 		return v.Float(), true
