@@ -38,43 +38,48 @@ func sanitizeCost(costVal float64) float64 {
 }
 
 // isNilLimiter reports whether l is a nil limiter, including typed nil values
-// that are stored inside the Limiter interface.
+// that are stored inside the Limiter interface or behind pointer indirection.
 func isNilLimiter(l Limiter) bool {
 	if l == nil {
 		return true
 	}
 	v := reflect.ValueOf(l)
-	for v.Kind() == reflect.Interface {
-		if v.IsNil() {
-			return true
+	for {
+		switch v.Kind() {
+		case reflect.Interface, reflect.Ptr:
+			if v.IsNil() {
+				return true
+			}
+			v = v.Elem()
+		case reflect.Chan, reflect.Func, reflect.Map, reflect.Slice, reflect.UnsafePointer:
+			return v.IsNil()
+		default:
+			return false
 		}
-		v = v.Elem()
 	}
-	switch v.Kind() {
-	case reflect.Chan, reflect.Func, reflect.Map, reflect.Ptr, reflect.Slice, reflect.UnsafePointer:
-		return v.IsNil()
-	}
-	return false
 }
 
 // isNilResponseWriter reports whether w is a nil response writer, including typed
-// nil values stored inside the http.ResponseWriter interface.
+// nil values stored inside the http.ResponseWriter interface or behind pointer
+// indirection.
 func isNilResponseWriter(w http.ResponseWriter) bool {
 	if w == nil {
 		return true
 	}
 	v := reflect.ValueOf(w)
-	for v.Kind() == reflect.Interface {
-		if v.IsNil() {
-			return true
+	for {
+		switch v.Kind() {
+		case reflect.Interface, reflect.Ptr:
+			if v.IsNil() {
+				return true
+			}
+			v = v.Elem()
+		case reflect.Chan, reflect.Func, reflect.Map, reflect.Slice, reflect.UnsafePointer:
+			return v.IsNil()
+		default:
+			return false
 		}
-		v = v.Elem()
 	}
-	switch v.Kind() {
-	case reflect.Chan, reflect.Func, reflect.Map, reflect.Ptr, reflect.Slice, reflect.UnsafePointer:
-		return v.IsNil()
-	}
-	return false
 }
 
 // clampedAvailable returns the limiter's available token count, ensuring that tiny
