@@ -118,27 +118,13 @@ func asFloat64(v reflect.Value) (float64, bool) {
 
 // reportRateLimitLimit writes X-RateLimit-Limit when the limiter exposes a finite,
 // non-negative capacity. Invalid capacities are normalized to zero rather than being
-// formatted as misleading or malformed header values. Capacity accessors returning
-// any numeric type are supported.
+// formatted as misleading or malformed header values.
 func reportRateLimitLimit(w http.ResponseWriter, l Limiter) {
 	if isNilLimiter(l) || isNilResponseWriter(w) {
 		return
 	}
 
-	method := reflect.ValueOf(l).MethodByName("Capacity")
-	if !method.IsValid() {
-		return
-	}
-	methodType := method.Type()
-	if methodType.NumIn() != 0 || methodType.NumOut() != 1 {
-		return
-	}
-
-	results := method.Call(nil)
-	capacity, ok := asFloat64(results[0])
-	if !ok {
-		return
-	}
+	capacity := l.Capacity()
 	if !math.IsFinite(capacity) || capacity <= 0 {
 		capacity = 0
 	}
