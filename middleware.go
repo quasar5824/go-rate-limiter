@@ -63,6 +63,9 @@ func clampedAvailable(l Limiter) float64 {
 }
 
 func formatCount(v float64) string {
+	if math.IsNaN(v) || math.IsInf(v, 0) || v <= 0 {
+		return "0"
+	}
 	return strconv.FormatFloat(v, 'f', 0, 64)
 }
 
@@ -99,11 +102,11 @@ func applyRateLimit(w http.ResponseWriter, r *http.Request, next http.Handler, l
 	w.Header().Set("X-RateLimit-Remaining", formatCount(clampedAvailable(limiter)))
 
 	if !allowed {
+		setRetryAfter(w, wait)
 		if onLimit != nil {
 			onLimit(w, r)
 			return
 		}
-		setRetryAfter(w, wait)
 		w.WriteHeader(http.StatusTooManyRequests)
 		_, _ = w.Write([]byte("Too Many Requests\n"))
 		return
@@ -348,11 +351,11 @@ func keyedRateLimitMiddleware(kl any, keyExtractor func(*http.Request) string, c
 			w.Header().Set("X-RateLimit-Remaining", formatCount(remaining))
 
 			if !allowed {
+				setRetryAfter(w, wait)
 				if onLimit != nil {
 					onLimit(w, r)
 					return
 				}
-				setRetryAfter(w, wait)
 				w.WriteHeader(http.StatusTooManyRequests)
 				_, _ = w.Write([]byte("Too Many Requests\n"))
 				return
