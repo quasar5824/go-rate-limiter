@@ -99,7 +99,9 @@ func applyRateLimit(w http.ResponseWriter, r *http.Request, next http.Handler, l
 	}
 
 	reportRateLimitLimit(w, limiter)
-	w.Header().Set("X-RateLimit-Remaining", formatCount(clampedAvailable(limiter)))
+	if !isNilResponseWriter(w) {
+		w.Header().Set("X-RateLimit-Remaining", formatCount(clampedAvailable(limiter)))
+	}
 
 	if !allowed {
 		setRetryAfter(w, wait)
@@ -107,8 +109,10 @@ func applyRateLimit(w http.ResponseWriter, r *http.Request, next http.Handler, l
 			onLimit(w, r)
 			return
 		}
-		w.WriteHeader(http.StatusTooManyRequests)
-		_, _ = w.Write([]byte("Too Many Requests\n"))
+		if !isNilResponseWriter(w) {
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = w.Write([]byte("Too Many Requests\n"))
+		}
 		return
 	}
 
@@ -125,7 +129,9 @@ func rateLimitMiddleware(limiter Limiter, condition func(*http.Request) bool, co
 
 			if condition != nil && condition(r) {
 				reportRateLimitLimit(w, limiter)
-				w.Header().Set("X-RateLimit-Remaining", formatCount(clampedAvailable(limiter)))
+				if !isNilResponseWriter(w) {
+					w.Header().Set("X-RateLimit-Remaining", formatCount(clampedAvailable(limiter)))
+				}
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -160,14 +166,23 @@ func callBoolMethod(v reflect.Value, name string, args ...reflect.Value) (bool, 
 		return false, false
 	}
 	m := v.MethodByName(name)
-	if !m.IsValid() || m.Type().NumIn() != len(args) {
+	if !m.IsValid() {
 		return false, false
 	}
-	outs := m.Call(args)
-	if len(outs) == 1 && outs[0].Kind() == reflect.Bool {
-		return outs[0].Bool(), true
+	mt := m.Type()
+	if mt.NumIn() != len(args) {
+		return false, false
 	}
-	return false, false
+	for i, arg := range args {
+		if !arg.IsValid() || !arg.Type().AssignableTo(mt.In(i)) {
+			return false, false
+		}
+	}
+	outs := m.Call(args)
+	if len(outs) != 1 || outs[0].Kind() != reflect.Bool {
+		return false, false
+	}
+	return outs[0].Bool(), true
 }
 
 func callFloatMethod(v reflect.Value, name string, args ...reflect.Value) (float64, bool) {
@@ -175,8 +190,17 @@ func callFloatMethod(v reflect.Value, name string, args ...reflect.Value) (float
 		return 0, false
 	}
 	m := v.MethodByName(name)
-	if !m.IsValid() || m.Type().NumIn() != len(args) {
+	if !m.IsValid() {
 		return 0, false
+	}
+	mt := m.Type()
+	if mt.NumIn() != len(args) {
+		return 0, false
+	}
+	for i, arg := range args {
+		if !arg.IsValid() || !arg.Type().AssignableTo(mt.In(i)) {
+			return 0, false
+		}
 	}
 	outs := m.Call(args)
 	if len(outs) != 1 {
@@ -199,8 +223,17 @@ func callDurationMethod(v reflect.Value, name string, args ...reflect.Value) (ti
 		return 0, false
 	}
 	m := v.MethodByName(name)
-	if !m.IsValid() || m.Type().NumIn() != len(args) {
+	if !m.IsValid() {
 		return 0, false
+	}
+	mt := m.Type()
+	if mt.NumIn() != len(args) {
+		return 0, false
+	}
+	for i, arg := range args {
+		if !arg.IsValid() || !arg.Type().AssignableTo(mt.In(i)) {
+			return 0, false
+		}
 	}
 	outs := m.Call(args)
 	for _, out := range outs {
@@ -231,6 +264,31 @@ func resolveKeyedLimiter(val any, key string) Limiter {
 				}
 			}
 		}
+	}
+
+	switch rv.Kind() {
+	case reflect.Map:
+		if rv.Type().Key() == reflect.TypeOf("") && rv.Type().Elem().Implements(limiterType) {
+			mv := rv.MapIndex(reflect.ValueOf(key))
+			if mv.IsValid() {
+				if l, ok := mv.Interface().(Limiter); ok && !isNilLimiter(l) {
+					return l
+				}
+			}
+		}
+		return nil
+	case reflect.Func:
+		ft := rv.Type()
+		if ft.NumIn() == 1 && ft.In(0) == reflect.TypeOf("") &&
+			ft.NumOut() == 1 && ft.Out(0).Implements(limiterType) {
+			out := rv.Call([]reflect.Value{reflect.ValueOf(key)})
+			if len(out) == 1 {
+				if l, ok := out[0].Interface().(Limiter); ok && !isNilLimiter(l) {
+					return l
+				}
+			}
+		}
+		return nil
 	}
 
 	base := rv
@@ -347,8 +405,10 @@ func keyedRateLimitMiddleware(kl any, keyExtractor func(*http.Request) string, c
 				}
 			}
 
-			w.Header().Set("X-RateLimit-Limit", formatCount(capacity))
-			w.Header().Set("X-RateLimit-Remaining", formatCount(remaining))
+			if !isNilResponseWriter(w) {
+				w.Header().Set("X-RateLimit-Limit", formatCount(capacity))
+				w.Header().Set("X-RateLimit-Remaining", formatCount(remaining))
+			}
 
 			if !allowed {
 				setRetryAfter(w, wait)
@@ -356,8 +416,10 @@ func keyedRateLimitMiddleware(kl any, keyExtractor func(*http.Request) string, c
 					onLimit(w, r)
 					return
 				}
-				w.WriteHeader(http.StatusTooManyRequests)
-				_, _ = w.Write([]byte("Too Many Requests\n"))
+				if !isNilResponseWriter(w) {
+					w.WriteHeader(http.StatusTooManyRequests)
+					_, _ = w.Write([]byte("Too Many Requests\n"))
+				}
 				return
 			}
 
