@@ -88,6 +88,15 @@ func setRetryAfter(w http.ResponseWriter, wait time.Duration) {
 }
 
 func applyRateLimit(w http.ResponseWriter, r *http.Request, next http.Handler, limiter Limiter, cost float64, onLimit func(http.ResponseWriter, *http.Request)) {
+	cost = sanitizeCost(cost)
+
+	if isNilLimiter(limiter) {
+		if next != nil {
+			next.ServeHTTP(w, r)
+		}
+		return
+	}
+
 	allowed := true
 	var wait time.Duration
 
@@ -116,14 +125,18 @@ func applyRateLimit(w http.ResponseWriter, r *http.Request, next http.Handler, l
 		return
 	}
 
-	next.ServeHTTP(w, r)
+	if next != nil {
+		next.ServeHTTP(w, r)
+	}
 }
 
 func rateLimitMiddleware(limiter Limiter, condition func(*http.Request) bool, costExtractor func(*http.Request) float64, onLimit func(http.ResponseWriter, *http.Request)) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if isNilLimiter(limiter) {
-				next.ServeHTTP(w, r)
+				if next != nil {
+					next.ServeHTTP(w, r)
+				}
 				return
 			}
 
@@ -132,7 +145,9 @@ func rateLimitMiddleware(limiter Limiter, condition func(*http.Request) bool, co
 				if !isNilResponseWriter(w) {
 					w.Header().Set("X-RateLimit-Remaining", formatCount(clampedAvailable(limiter)))
 				}
-				next.ServeHTTP(w, r)
+				if next != nil {
+					next.ServeHTTP(w, r)
+				}
 				return
 			}
 
@@ -161,7 +176,14 @@ func RateLimitMiddlewareWithCost(limiter Limiter, costExtractor func(*http.Reque
 	return rateLimitMiddleware(limiter, nil, costExtractor, onLimit)
 }
 
-func callBoolMethod(v reflect.Value, name string, args ...reflect.Value) (bool, bool) {
+func callBoolMethod(v reflect.Value, name string, args ...reflect.Value) (result bool, ok bool) {
+	defer func() {
+		if r := recover(); r != nil {
+			result = false
+			ok = false
+		}
+	}()
+
 	if !v.IsValid() {
 		return false, false
 	}
@@ -185,7 +207,14 @@ func callBoolMethod(v reflect.Value, name string, args ...reflect.Value) (bool, 
 	return outs[0].Bool(), true
 }
 
-func callFloatMethod(v reflect.Value, name string, args ...reflect.Value) (float64, bool) {
+func callFloatMethod(v reflect.Value, name string, args ...reflect.Value) (result float64, ok bool) {
+	defer func() {
+		if r := recover(); r != nil {
+			result = 0
+			ok = false
+		}
+	}()
+
 	if !v.IsValid() {
 		return 0, false
 	}
@@ -218,7 +247,14 @@ func callFloatMethod(v reflect.Value, name string, args ...reflect.Value) (float
 	return 0, false
 }
 
-func callDurationMethod(v reflect.Value, name string, args ...reflect.Value) (time.Duration, bool) {
+func callDurationMethod(v reflect.Value, name string, args ...reflect.Value) (result time.Duration, ok bool) {
+	defer func() {
+		if r := recover(); r != nil {
+			result = 0
+			ok = false
+		}
+	}()
+
 	if !v.IsValid() {
 		return 0, false
 	}
@@ -244,7 +280,13 @@ func callDurationMethod(v reflect.Value, name string, args ...reflect.Value) (ti
 	return 0, false
 }
 
-func resolveKeyedLimiter(val any, key string) Limiter {
+func resolveKeyedLimiter(val any, key string) (result Limiter) {
+	defer func() {
+		if r := recover(); r != nil {
+			result = nil
+		}
+	}()
+
 	if isNilAny(val) {
 		return nil
 	}
@@ -341,7 +383,9 @@ func keyedRateLimitMiddleware(kl any, keyExtractor func(*http.Request) string, c
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if isNilAny(kl) {
-				next.ServeHTTP(w, r)
+				if next != nil {
+					next.ServeHTTP(w, r)
+				}
 				return
 			}
 
@@ -389,7 +433,7 @@ func keyedRateLimitMiddleware(kl any, keyExtractor func(*http.Request) string, c
 			if v, ok := callFloatMethod(klValue, "Available", reflect.ValueOf(key)); ok {
 				remaining = v
 			}
-			if remaining < 0 || remaining == 0 {
+			if math.IsNaN(remaining) || math.IsInf(remaining, 0) || remaining <= 0 {
 				remaining = 0
 			}
 
@@ -403,6 +447,11 @@ func keyedRateLimitMiddleware(kl any, keyExtractor func(*http.Request) string, c
 					capacity = v
 					break
 				}
+			}
+
+			if resolved := resolveKeyedLimiter(kl, key); resolved != nil {
+				capacity = resolved.Capacity()
+				remaining = clampedAvailable(resolved)
 			}
 
 			if !isNilResponseWriter(w) {
@@ -423,7 +472,9 @@ func keyedRateLimitMiddleware(kl any, keyExtractor func(*http.Request) string, c
 				return
 			}
 
-			next.ServeHTTP(w, r)
+			if next != nil {
+				next.ServeHTTP(w, r)
+			}
 		})
 	}
 }
