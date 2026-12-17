@@ -91,7 +91,7 @@ func applyRateLimit(w http.ResponseWriter, r *http.Request, next http.Handler, l
 	cost = sanitizeCost(cost)
 
 	if isNilLimiter(limiter) {
-		if next != nil {
+		if !isNilAny(next) {
 			next.ServeHTTP(w, r)
 		}
 		return
@@ -125,7 +125,7 @@ func applyRateLimit(w http.ResponseWriter, r *http.Request, next http.Handler, l
 		return
 	}
 
-	if next != nil {
+	if !isNilAny(next) {
 		next.ServeHTTP(w, r)
 	}
 }
@@ -134,7 +134,7 @@ func rateLimitMiddleware(limiter Limiter, condition func(*http.Request) bool, co
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if isNilLimiter(limiter) {
-				if next != nil {
+				if !isNilAny(next) {
 					next.ServeHTTP(w, r)
 				}
 				return
@@ -145,7 +145,7 @@ func rateLimitMiddleware(limiter Limiter, condition func(*http.Request) bool, co
 				if !isNilResponseWriter(w) {
 					w.Header().Set("X-RateLimit-Remaining", formatCount(clampedAvailable(limiter)))
 				}
-				if next != nil {
+				if !isNilAny(next) {
 					next.ServeHTTP(w, r)
 				}
 				return
@@ -383,7 +383,7 @@ func keyedRateLimitMiddleware(kl any, keyExtractor func(*http.Request) string, c
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if isNilAny(kl) {
-				if next != nil {
+				if !isNilAny(next) {
 					next.ServeHTTP(w, r)
 				}
 				return
@@ -472,7 +472,7 @@ func keyedRateLimitMiddleware(kl any, keyExtractor func(*http.Request) string, c
 				return
 			}
 
-			if next != nil {
+			if !isNilAny(next) {
 				next.ServeHTTP(w, r)
 			}
 		})
