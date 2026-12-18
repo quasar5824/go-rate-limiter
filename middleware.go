@@ -280,6 +280,83 @@ func callDurationMethod(v reflect.Value, name string, args ...reflect.Value) (re
 	return 0, false
 }
 
+func callBoolDurationMethod(v reflect.Value, name string, args ...reflect.Value) (result bool, wait time.Duration, ok bool) {
+	defer func() {
+		if r := recover(); r != nil {
+			result = false
+			wait = 0
+			ok = false
+		}
+	}()
+
+	if !v.IsValid() {
+		return false, 0, false
+	}
+	m := v.MethodByName(name)
+	if !m.IsValid() {
+		return false, 0, false
+	}
+	mt := m.Type()
+	if mt.NumIn() != len(args) {
+		return false, 0, false
+	}
+	for i, arg := range args {
+		if !arg.IsValid() || !arg.Type().AssignableTo(mt.In(i)) {
+			return false, 0, false
+		}
+	}
+	outs := m.Call(args)
+	if len(outs) != 2 {
+		return false, 0, false
+	}
+	foundBool := false
+	foundDuration := false
+	for _, out := range outs {
+		if !foundBool && out.Kind() == reflect.Bool {
+			result = out.Bool()
+			foundBool = true
+		} else if !foundDuration && out.Type() == reflect.TypeOf(time.Duration(0)) {
+			wait = out.Interface().(time.Duration)
+			foundDuration = true
+		} else {
+			return false, 0, false
+		}
+	}
+	if !foundBool || !foundDuration {
+		return false, 0, false
+	}
+	ok = true
+	return result, wait, true
+}
+
+func callLimiterMethod(v reflect.Value, args []reflect.Value) (Limiter, bool) {
+	defer func() {
+		_ = recover()
+	}()
+
+	if !v.IsValid() {
+		return nil, false
+	}
+	mt := v.Type()
+	if mt.NumIn() != len(args) {
+		return nil, false
+	}
+	for i, arg := range args {
+		if !arg.IsValid() || !arg.Type().AssignableTo(mt.In(i)) {
+			return nil, false
+		}
+	}
+	outs := v.Call(args)
+	if len(outs) != 1 {
+		return nil, false
+	}
+	l, ok := outs[0].Interface().(Limiter)
+	if !ok || isNilLimiter(l) {
+		return nil, false
+	}
+	return l, true
+}
+
 func resolveKeyedLimiter(val any, key string) (result Limiter) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -293,17 +370,15 @@ func resolveKeyedLimiter(val any, key string) (result Limiter) {
 
 	rv := reflect.ValueOf(val)
 	rt := rv.Type()
+	keyValue := reflect.ValueOf(key)
 	for i := 0; i < rt.NumMethod(); i++ {
 		m := rt.Method(i)
 		if m.Type.NumIn() == 2 &&
 			m.Type.In(1) == reflect.TypeOf("") &&
 			m.Type.NumOut() == 1 &&
 			m.Type.Out(0).Implements(limiterType) {
-			out := rv.Method(i).Call([]reflect.Value{reflect.ValueOf(key)})
-			if len(out) == 1 {
-				if l, ok := out[0].Interface().(Limiter); ok && !isNilLimiter(l) {
-					return l
-				}
+			if l, ok := callLimiterMethod(rv.Method(i), []reflect.Value{keyValue}); ok {
+				return l
 			}
 		}
 	}
@@ -311,7 +386,7 @@ func resolveKeyedLimiter(val any, key string) (result Limiter) {
 	switch rv.Kind() {
 	case reflect.Map:
 		if rv.Type().Key() == reflect.TypeOf("") && rv.Type().Elem().Implements(limiterType) {
-			mv := rv.MapIndex(reflect.ValueOf(key))
+			mv := rv.MapIndex(keyValue)
 			if mv.IsValid() {
 				if l, ok := mv.Interface().(Limiter); ok && !isNilLimiter(l) {
 					return l
@@ -323,11 +398,8 @@ func resolveKeyedLimiter(val any, key string) (result Limiter) {
 		ft := rv.Type()
 		if ft.NumIn() == 1 && ft.In(0) == reflect.TypeOf("") &&
 			ft.NumOut() == 1 && ft.Out(0).Implements(limiterType) {
-			out := rv.Call([]reflect.Value{reflect.ValueOf(key)})
-			if len(out) == 1 {
-				if l, ok := out[0].Interface().(Limiter); ok && !isNilLimiter(l) {
-					return l
-				}
+			if l, ok := callLimiterMethod(rv, []reflect.Value{keyValue}); ok {
+				return l
 			}
 		}
 		return nil
@@ -352,7 +424,7 @@ func resolveKeyedLimiter(val any, key string) (result Limiter) {
 		if f.Type().Key() != reflect.TypeOf("") || !f.Type().Elem().Implements(limiterType) {
 			continue
 		}
-		mv := f.MapIndex(reflect.ValueOf(key))
+		mv := f.MapIndex(keyValue)
 		if mv.IsValid() {
 			if l, ok := mv.Interface().(Limiter); ok && !isNilLimiter(l) {
 				return l
@@ -368,11 +440,8 @@ func resolveKeyedLimiter(val any, key string) (result Limiter) {
 		if f.Type().NumIn() != 0 || f.Type().NumOut() != 1 || !f.Type().Out(0).Implements(limiterType) {
 			continue
 		}
-		out := f.Call(nil)
-		if len(out) == 1 {
-			if l, ok := out[0].Interface().(Limiter); ok && !isNilLimiter(l) {
-				return l
-			}
+		if l, ok := callLimiterMethod(f, nil); ok {
+			return l
 		}
 	}
 
@@ -413,19 +482,28 @@ func keyedRateLimitMiddleware(kl any, keyExtractor func(*http.Request) string, c
 			allowed := true
 			var wait time.Duration
 			if cost > 0 {
-				if ok, result := callBoolMethod(klValue, "AllowN", reflect.ValueOf(key), reflect.ValueOf(cost)); ok {
+				if b, d, ok := callBoolDurationMethod(klValue, "AllowWithDuration", reflect.ValueOf(key), reflect.ValueOf(cost)); ok {
+					allowed = b
+					wait = d
+				} else if ok, result := callBoolMethod(klValue, "AllowN", reflect.ValueOf(key), reflect.ValueOf(cost)); ok {
 					allowed = result
+					if !allowed {
+						if d, ok := callDurationMethod(klValue, "AllowWithDuration", reflect.ValueOf(key), reflect.ValueOf(cost)); ok {
+							wait = d
+						} else if d, ok := callDurationMethod(klValue, "Reserve", reflect.ValueOf(key), reflect.ValueOf(cost)); ok {
+							wait = d
+						}
+					}
 				} else if cost == 1 {
 					if ok, result := callBoolMethod(klValue, "Allow", reflect.ValueOf(key)); ok {
 						allowed = result
-					}
-				}
-
-				if !allowed {
-					if d, ok := callDurationMethod(klValue, "AllowWithDuration", reflect.ValueOf(key), reflect.ValueOf(cost)); ok {
-						wait = d
-					} else if d, ok := callDurationMethod(klValue, "Reserve", reflect.ValueOf(key), reflect.ValueOf(cost)); ok {
-						wait = d
+						if !allowed {
+							if d, ok := callDurationMethod(klValue, "AllowWithDuration", reflect.ValueOf(key), reflect.ValueOf(cost)); ok {
+								wait = d
+							} else if d, ok := callDurationMethod(klValue, "Reserve", reflect.ValueOf(key), reflect.ValueOf(cost)); ok {
+								wait = d
+							}
+						}
 					}
 				}
 			}
@@ -448,11 +526,6 @@ func keyedRateLimitMiddleware(kl any, keyExtractor func(*http.Request) string, c
 					capacity = v
 					break
 				}
-			}
-
-			if resolved != nil {
-				capacity = resolved.Capacity()
-				remaining = clampedAvailable(resolved)
 			}
 
 			if !isNilResponseWriter(w) {
