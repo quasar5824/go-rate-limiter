@@ -140,7 +140,7 @@ func rateLimitMiddleware(limiter Limiter, condition func(*http.Request) bool, co
 				return
 			}
 
-			if condition != nil && condition(r) {
+			if condition != nil && r != nil && condition(r) {
 				reportRateLimitLimit(w, limiter)
 				if !isNilResponseWriter(w) {
 					w.Header().Set("X-RateLimit-Remaining", formatCount(clampedAvailable(limiter)))
@@ -152,7 +152,7 @@ func rateLimitMiddleware(limiter Limiter, condition func(*http.Request) bool, co
 			}
 
 			cost := 1.0
-			if costExtractor != nil {
+			if costExtractor != nil && r != nil {
 				cost = sanitizeCost(costExtractor(r))
 			}
 			applyRateLimit(w, r, next, limiter, cost, onLimit)
@@ -390,22 +390,23 @@ func keyedRateLimitMiddleware(kl any, keyExtractor func(*http.Request) string, c
 			}
 
 			key := ""
-			if keyExtractor != nil {
+			if keyExtractor != nil && r != nil {
 				key = keyExtractor(r)
 			}
 
-			if l := resolveKeyedLimiter(kl, key); l != nil {
+			resolved := resolveKeyedLimiter(kl, key)
+			if resolved != nil {
 				cost := 1.0
-				if costExtractor != nil {
+				if costExtractor != nil && r != nil {
 					cost = sanitizeCost(costExtractor(r))
 				}
-				applyRateLimit(w, r, next, l, cost, onLimit)
+				applyRateLimit(w, r, next, resolved, cost, onLimit)
 				return
 			}
 
 			klValue := reflect.ValueOf(kl)
 			cost := 1.0
-			if costExtractor != nil {
+			if costExtractor != nil && r != nil {
 				cost = sanitizeCost(costExtractor(r))
 			}
 
@@ -449,7 +450,7 @@ func keyedRateLimitMiddleware(kl any, keyExtractor func(*http.Request) string, c
 				}
 			}
 
-			if resolved := resolveKeyedLimiter(kl, key); resolved != nil {
+			if resolved != nil {
 				capacity = resolved.Capacity()
 				remaining = clampedAvailable(resolved)
 			}
