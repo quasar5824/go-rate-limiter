@@ -91,7 +91,7 @@ func applyRateLimit(w http.ResponseWriter, r *http.Request, next http.Handler, l
 	cost = sanitizeCost(cost)
 
 	if isNilLimiter(limiter) {
-		if r != nil && !isNilAny(next) {
+		if r != nil && !isNilResponseWriter(w) && !isNilAny(next) {
 			next.ServeHTTP(w, r)
 		}
 		return
@@ -114,7 +114,7 @@ func applyRateLimit(w http.ResponseWriter, r *http.Request, next http.Handler, l
 
 	if !allowed {
 		setRetryAfter(w, wait)
-		if onLimit != nil && r != nil {
+		if !isNilAny(onLimit) && r != nil && !isNilResponseWriter(w) {
 			onLimit(w, r)
 			return
 		}
@@ -125,7 +125,7 @@ func applyRateLimit(w http.ResponseWriter, r *http.Request, next http.Handler, l
 		return
 	}
 
-	if r != nil && !isNilAny(next) {
+	if r != nil && !isNilResponseWriter(w) && !isNilAny(next) {
 		next.ServeHTTP(w, r)
 	}
 }
@@ -134,25 +134,25 @@ func rateLimitMiddleware(limiter Limiter, condition func(*http.Request) bool, co
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if isNilLimiter(limiter) {
-				if r != nil && !isNilAny(next) {
+				if r != nil && !isNilResponseWriter(w) && !isNilAny(next) {
 					next.ServeHTTP(w, r)
 				}
 				return
 			}
 
-			if condition != nil && r != nil && condition(r) {
+			if !isNilAny(condition) && r != nil && condition(r) {
 				reportRateLimitLimit(w, limiter)
 				if !isNilResponseWriter(w) {
 					w.Header().Set("X-RateLimit-Remaining", formatCount(clampedAvailable(limiter)))
 				}
-				if r != nil && !isNilAny(next) {
+				if r != nil && !isNilResponseWriter(w) && !isNilAny(next) {
 					next.ServeHTTP(w, r)
 				}
 				return
 			}
 
 			cost := 1.0
-			if costExtractor != nil && r != nil {
+			if !isNilAny(costExtractor) && r != nil {
 				cost = sanitizeCost(costExtractor(r))
 			}
 			applyRateLimit(w, r, next, limiter, cost, onLimit)
@@ -439,21 +439,21 @@ func keyedRateLimitMiddleware(kl any, keyExtractor func(*http.Request) string, c
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if isNilAny(kl) {
-				if r != nil && !isNilAny(next) {
+				if r != nil && !isNilResponseWriter(w) && !isNilAny(next) {
 					next.ServeHTTP(w, r)
 				}
 				return
 			}
 
 			key := ""
-			if keyExtractor != nil && r != nil {
+			if !isNilAny(keyExtractor) && r != nil {
 				key = keyExtractor(r)
 			}
 
 			resolved := resolveKeyedLimiter(kl, key)
 			if resolved != nil {
 				cost := 1.0
-				if costExtractor != nil && r != nil {
+				if !isNilAny(costExtractor) && r != nil {
 					cost = sanitizeCost(costExtractor(r))
 				}
 				applyRateLimit(w, r, next, resolved, cost, onLimit)
@@ -462,7 +462,7 @@ func keyedRateLimitMiddleware(kl any, keyExtractor func(*http.Request) string, c
 
 			klValue := reflect.ValueOf(kl)
 			cost := 1.0
-			if costExtractor != nil && r != nil {
+			if !isNilAny(costExtractor) && r != nil {
 				cost = sanitizeCost(costExtractor(r))
 			}
 
@@ -524,7 +524,7 @@ func keyedRateLimitMiddleware(kl any, keyExtractor func(*http.Request) string, c
 
 			if !allowed {
 				setRetryAfter(w, wait)
-				if onLimit != nil && r != nil {
+				if !isNilAny(onLimit) && r != nil && !isNilResponseWriter(w) {
 					onLimit(w, r)
 					return
 				}
@@ -535,7 +535,7 @@ func keyedRateLimitMiddleware(kl any, keyExtractor func(*http.Request) string, c
 				return
 			}
 
-			if r != nil && !isNilAny(next) {
+			if r != nil && !isNilResponseWriter(w) && !isNilAny(next) {
 				next.ServeHTTP(w, r)
 			}
 		})
