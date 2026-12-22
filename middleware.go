@@ -88,6 +88,10 @@ func setRetryAfter(w http.ResponseWriter, wait time.Duration) {
 }
 
 func applyRateLimit(w http.ResponseWriter, r *http.Request, next http.Handler, limiter Limiter, cost float64, onLimit func(http.ResponseWriter, *http.Request)) {
+	if r == nil {
+		return
+	}
+
 	cost = sanitizeCost(cost)
 
 	if isNilLimiter(limiter) {
@@ -442,6 +446,10 @@ func keyedRateLimitMiddleware(kl any, keyExtractor func(*http.Request) string, c
 				if r != nil && !isNilResponseWriter(w) && !isNilAny(next) {
 					next.ServeHTTP(w, r)
 				}
+				return
+			}
+
+			if r == nil {
 				return
 			}
 
