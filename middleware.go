@@ -514,14 +514,21 @@ func keyedRateLimitMiddleware(kl any, keyExtractor func(*http.Request) string, c
 			}
 
 			capacity := 0.0
+			capacityFound := false
 			for _, name := range []string{"Capacity", "Limit", "Burst", "Max"} {
 				if v, ok := callFloatMethod(klValue, name, reflect.ValueOf(key)); ok {
 					capacity = v
+					capacityFound = true
 					break
 				}
-				if v, ok := callFloatMethod(klValue, name); ok {
-					capacity = v
-					break
+			}
+			if !capacityFound {
+				for _, name := range []string{"Capacity", "Limit", "Burst", "Max"} {
+					if v, ok := callFloatMethod(klValue, name); ok {
+						capacity = v
+						capacityFound = true
+						break
+					}
 				}
 			}
 
