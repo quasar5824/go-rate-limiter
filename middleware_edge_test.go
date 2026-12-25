@@ -144,3 +144,54 @@ func TestKeyedRateLimitMiddlewareWithCost_NegativeCost(t *testing.T) {
 		t.Errorf("negative keyed cost should be treated as free, got %s", got)
 	}
 }
+
+func TestClientIP(t *testing.T) {
+	req := httptest.NewRequest("GET", "/", nil)
+	req.RemoteAddr = "192.0.2.1:1234"
+	if got := ClientIP(req); got != "192.0.2.1" {
+		t.Fatalf("expected 192.0.2.1, got %s", got)
+	}
+
+	req2 := httptest.NewRequest("GET", "/", nil)
+	req2.RemoteAddr = "192.0.2.2"
+	if got := ClientIP(req2); got != "192.0.2.2" {
+		t.Fatalf("expected 192.0.2.2, got %s", got)
+	}
+
+	if got := ClientIP(nil); got != "" {
+		t.Fatalf("expected empty string for nil request, got %s", got)
+	}
+}
+
+func TestIPRateLimitMiddleware(t *testing.T) {
+	factory := func() Limiter {
+		return NewLimiter(10, 1)
+	}
+	handler := IPRateLimitMiddleware(factory)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	req1 := httptest.NewRequest("GET", "/", nil)
+	req1.RemoteAddr = "192.0.2.1:1234"
+	tr1 := httptest.NewRecorder()
+	handler.ServeHTTP(tr1, req1)
+	if tr1.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK for first request, got %d", tr1.Code)
+	}
+
+	req2 := httptest.NewRequest("GET", "/", nil)
+	req2.RemoteAddr = "192.0.2.1:1234"
+	tr2 := httptest.NewRecorder()
+	handler.ServeHTTP(tr2, req2)
+	if tr2.Code != http.StatusTooManyRequests {
+		t.Fatalf("expected 429 for second request from same IP, got %d", tr2.Code)
+	}
+
+	req3 := httptest.NewRequest("GET", "/", nil)
+	req3.RemoteAddr = "192.0.2.2:1234"
+	tr3 := httptest.NewRecorder()
+	handler.ServeHTTP(tr3, req3)
+	if tr3.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK for request from different IP, got %d", tr3.Code)
+	}
+}

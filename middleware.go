@@ -2,6 +2,7 @@ package ratelimit
 
 import (
 	"math"
+	"net"
 	"net/http"
 	"reflect"
 	"strconv"
@@ -563,4 +564,32 @@ func KeyedRateLimitMiddleware(kl any, keyExtractor func(*http.Request) string) f
 
 func KeyedRateLimitMiddlewareWithCost(kl any, keyExtractor func(*http.Request) string, costExtractor func(*http.Request) float64, onLimit func(http.ResponseWriter, *http.Request)) func(http.Handler) http.Handler {
 	return keyedRateLimitMiddleware(kl, keyExtractor, costExtractor, onLimit)
+}
+
+// ClientIP extracts the host portion of r.RemoteAddr. It returns an empty
+// string when r is nil or the address cannot be parsed.
+func ClientIP(r *http.Request) string {
+	if r == nil {
+		return ""
+	}
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		if r.RemoteAddr == "" {
+			return ""
+		}
+		return r.RemoteAddr
+	}
+	return host
+}
+
+// IPRateLimitMiddleware returns middleware that applies a separate rate limiter
+// to each client IP address. factory is used to create a limiter for each new IP.
+func IPRateLimitMiddleware(factory func() Limiter) func(http.Handler) http.Handler {
+	if factory == nil {
+		return RateLimitMiddleware(nil)
+	}
+	kl := NewKeyedLimiter(factory)
+	return KeyedRateLimitMiddleware(kl, func(r *http.Request) string {
+		return ClientIP(r)
+	})
 }
