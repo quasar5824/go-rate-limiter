@@ -44,6 +44,19 @@ func main() {
 }
 ```
 
+## IP-Based Rate Limiting
+
+Apply a separate limiter to each client IP address:
+
+```go
+handler := ratelimit.IPRateLimitMiddleware(func() ratelimit.Limiter {
+    return ratelimit.NewLimiter(10, 5)
+})(http.HandlerFunc(MyHandler))
+```
+
+Custom rejection handlers and per-request costs are supported via
+`IPRateLimitMiddlewareWithHandler` and `IPRateLimitMiddlewareWithCost`.
+
 ## API Reference
 
 ### Configuration

@@ -593,3 +593,31 @@ func IPRateLimitMiddleware(factory func() Limiter) func(http.Handler) http.Handl
 		return ClientIP(r)
 	})
 }
+
+// IPRateLimitMiddlewareWithHandler returns middleware that applies a separate
+// rate limiter to each client IP address. factory creates a limiter for each new
+// IP. onLimit is invoked when a request is rejected; when nil a default 429
+// response is written.
+func IPRateLimitMiddlewareWithHandler(factory func() Limiter, onLimit func(http.ResponseWriter, *http.Request)) func(http.Handler) http.Handler {
+	if factory == nil {
+		return RateLimitMiddlewareWithHandler(nil, onLimit)
+	}
+	kl := NewKeyedLimiter(factory)
+	return KeyedRateLimitMiddlewareWithCost(kl, func(r *http.Request) string {
+		return ClientIP(r)
+	}, nil, onLimit)
+}
+
+// IPRateLimitMiddlewareWithCost returns middleware that applies a separate rate
+// limiter to each client IP address. factory creates a limiter for each new IP
+// and costExtractor determines the token cost of each request. onLimit may be
+// nil, in which case a default 429 response is written.
+func IPRateLimitMiddlewareWithCost(factory func() Limiter, costExtractor func(*http.Request) float64, onLimit func(http.ResponseWriter, *http.Request)) func(http.Handler) http.Handler {
+	if factory == nil {
+		return RateLimitMiddlewareWithCost(nil, costExtractor, onLimit)
+	}
+	kl := NewKeyedLimiter(factory)
+	return KeyedRateLimitMiddlewareWithCost(kl, func(r *http.Request) string {
+		return ClientIP(r)
+	}, costExtractor, onLimit)
+}
