@@ -505,12 +505,18 @@ func keyedRateLimitMiddleware(kl any, keyExtractor func(*http.Request) string, c
 			}
 
 			remaining := 0.0
-			if v, ok := callFloatMethod(klValue, "Available", reflect.ValueOf(key)); ok {
+			remainingFound := false
+			if v, ok := callFloatMethod(klValue, "Available", reflect.ValueOf(key)); ok && !(math.IsNaN(v) || math.IsInf(v, 0)) {
 				remaining = v
-			} else if v, ok := callFloatMethod(klValue, "Available"); ok {
-				remaining = v
+				remainingFound = true
 			}
-			if math.IsNaN(remaining) || math.IsInf(remaining, 0) || remaining <= 0 {
+			if !remainingFound {
+				if v, ok := callFloatMethod(klValue, "Available"); ok && !(math.IsNaN(v) || math.IsInf(v, 0)) {
+					remaining = v
+					remainingFound = true
+				}
+			}
+			if !remainingFound || remaining <= 0 {
 				remaining = 0
 			}
 
