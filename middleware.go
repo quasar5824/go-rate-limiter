@@ -572,6 +572,10 @@ func KeyedRateLimitMiddlewareWithCost(kl any, keyExtractor func(*http.Request) s
 	return keyedRateLimitMiddleware(kl, keyExtractor, costExtractor, onLimit)
 }
 
+func KeyedRateLimitMiddlewareWithHandler(kl any, keyExtractor func(*http.Request) string, onLimit func(http.ResponseWriter, *http.Request)) func(http.Handler) http.Handler {
+	return keyedRateLimitMiddleware(kl, keyExtractor, nil, onLimit)
+}
+
 // ClientIP extracts the host portion of r.RemoteAddr. It returns an empty
 // string when r is nil or the address cannot be parsed.
 func ClientIP(r *http.Request) string {

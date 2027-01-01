@@ -57,6 +57,21 @@ handler := ratelimit.IPRateLimitMiddleware(func() ratelimit.Limiter {
 Custom rejection handlers and per-request costs are supported via
 `IPRateLimitMiddlewareWithHandler` and `IPRateLimitMiddlewareWithCost`.
 
+## Keyed Rate Limiting
+
+Apply a separate limiter per extracted key (for example an API key):
+
+```go
+kl := ratelimit.NewKeyedLimiter(func() ratelimit.Limiter {
+    return ratelimit.NewLimiter(10, 5)
+})
+handler := ratelimit.KeyedRateLimitMiddlewareWithHandler(kl, func(r *http.Request) string {
+    return r.Header.Get("X-API-Key")
+}, func(w http.ResponseWriter, r *http.Request) {
+    w.WriteHeader(http.StatusTooManyRequests)
+})(http.HandlerFunc(MyHandler))
+```
+
 ## API Reference
 
 ### Configuration
